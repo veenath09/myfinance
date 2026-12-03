@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MyFinance</string>
+    <string name="blocker_label">MyFinance hard limits</string>
+    <string name="blocker_description">When you break a hard spending limit, MyFinance shows a pause screen over the shopping and delivery apps you chose. It only looks at which app is opened. It does not read screen content.</string>
+</resources>

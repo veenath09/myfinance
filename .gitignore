@@ -1,0 +1,26 @@
+# Build output
+build/
+.gradle/
+.kotlin/
+captures/
+*.apk
+*.aab
+
+# Local machine settings
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Signing: keys and passwords never go in git
+signing/
+*.jks
+*.keystore
+keystore.properties
+
+# Personal data: real SMS samples, exports, database copies
+private/
+*.db
+*.db-shm
+*.db-wal
+*.csv
