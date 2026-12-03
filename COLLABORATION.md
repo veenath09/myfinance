@@ -45,7 +45,7 @@ can be removed from history.
 
 ## Workflow
 
-- **Branches:** `main` is always releasable. Work on `feat/<topic>`, `fix/<topic>` or `docs/<topic>`.
+- **Branches:** work on `feat/<topic>`, `fix/<topic>` or `docs/<topic>` and open PRs into `main`. Never open PRs into `live` except the `main` → `live` release PR.
 - **Commits:** imperative, explaining the why, e.g. `Ignore bank OTP footers before OTP detection`. Keep personal data out of messages too.
 - **Pull requests** should say what changed and why, how it was tested (test names, screenshots for UI in dark and light),
   and anything not verified (for example "not run on a device").
@@ -58,6 +58,7 @@ can be removed from history.
 - [ ] Database changes include a migration, the new schema JSON, and a `MigrationTest` case
 - [ ] No personal data in code, tests, screenshots or commit messages
 - [ ] README / ARCHITECTURE updated if behaviour changed
+- [ ] CHANGELOG `[Unreleased]` updated for user-facing changes
 - [ ] No new permissions, or they're justified in the PR and the README permissions table
 
 ## Code style
@@ -75,9 +76,14 @@ can be removed from history.
 
 ## Releases and signing
 
-- Only the **maintainer** holds the release key. It never goes into the repo, CI, issues or chat.
-- Contributors build debug APKs for testing. A debug build can't update a release install (different key), so use a separate phone or uninstall first. Uninstalling deletes local data.
-- To release: bump `versionCode` and `versionName` in `app/build.gradle.kts`, run the tests, `./gradlew assembleRelease`, check with `apksigner verify`, and tag `vX.Y.Z`.
+Releases go **feature branch → `main` → `live`**, and only that way. Full guide: [docs/RELEASING.md](docs/RELEASING.md).
+
+- **`main`** is where work is combined: changes arrive only by pull request with CI passing. No direct or force pushes.
+- **`live`** is the release branch: it only accepts pull requests **from `main`** (enforced by the `live-source` check), merged with a merge commit.
+- To ship: a PR into `main` bumps `versionCode`/`versionName` and moves the `[Unreleased]` changelog notes under the new version. Then a `main` → `live` PR. Merging it triggers the Release workflow, which waits for the maintainer's approval, then tests, signs, tags the `live` commit and publishes the APK with a checksum.
+- Only the **maintainer** controls the signing key: their offline backup plus the `release` GitHub Environment (`live`-only, approval required). It never goes in the repo, issues, chat or other workflows.
+- Contributors test with debug builds (`./gradlew assembleDebug`). A debug build can't update a release install (different key), so use a spare phone or uninstall first. Uninstalling deletes local data.
+- Every user-facing change adds a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), written for people using the app.
 - Versioning: `0.MINOR.PATCH` until 1.0. MINOR for features, PATCH for fixes. A database version bump is always at least MINOR.
 
 ## Issues

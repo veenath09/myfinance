@@ -9,10 +9,25 @@ spending limits. Everything stays on your phone: the app has **no internet permi
 > **Status:** phase 1, personal build (v0.5). Sideloaded, not on Google Play. The AI coach is
 > planned for phase 2. Screenshots use made-up sample data.
 
+## Vision
+
+**Your finances, kept up to date by themselves.** Every bank SMS, and soon every payment notification,
+becomes a transaction automatically, so you never have to type in what you spent. On top of that
+complete picture, MyFinance holds you to the limits you set, including **hard limits** that actually
+stop you, and shows exactly where your money goes. All of it private and on your phone.
+
+| Goal | Today | Next |
+|---|---|---|
+| Capture everything automatically | Bank SMS (live + 90-day history), duplicates and transfers handled | Payment-app and banking-app **notifications** (see Roadmap) |
+| Little or no manual work | Remembered merchants auto-confirm; one-tap Confirm from the notification | Optional auto-confirm for trusted banks |
+| Limits that hold | Soft / firm / hard limits, time windows, app pausing, 24 h cooling-off | Limits report and streaks |
+| Know your personal finances | Budget, income, accounts, savings, plans, analytics, places and groups | Spending habits, period comparisons, CSV export |
+
 ---
 
 ## Contents
 
+- [Vision](#vision)
 - [Features](#features)
 - [Privacy and security](#privacy-and-security)
 - [Install on your phone](#install-on-your-phone)
@@ -20,6 +35,7 @@ spending limits. Everything stays on your phone: the app has **no internet permi
 - [Supported banks and SMS](#supported-banks-and-sms)
 - [Build from source](#build-from-source)
 - [Tests](#tests)
+- [Releases](#releases)
 - [Project layout](#project-layout)
 - [Documentation](#documentation)
 - [Roadmap](#roadmap)
@@ -104,6 +120,7 @@ Permissions and why:
 ## Install on your phone
 
 MyFinance isn't on Google Play (Play doesn't allow this kind of SMS access for budgeting apps), so you install the APK yourself.
+Download the latest `myfinance-vX.Y.Z.apk` from this repo's **Releases** page. Optionally verify it (see [docs/RELEASING.md](docs/RELEASING.md#checking-a-release)).
 
 1. **Uninstall any earlier build signed with a different key** (Android refuses updates across keys).
 2. **Play Protect may block it** because it reads SMS. The most reliable route is USB:
@@ -191,6 +208,14 @@ echo "sdk.dir=/path/to/Android/sdk" > local.properties   # or set ANDROID_HOME
 
 Not yet covered: running on a real device or emulator (no instrumented tests yet).
 
+## Releases
+
+Releases go **feature branch → `main` → `live`**. Changes reach `main` by pull request (CI must pass).
+`live` is the release branch and only accepts pull requests from `main`. Merging a version bump into
+`live` builds, signs and publishes the APK to GitHub Releases after the maintainer approves. Nothing
+else can publish a release. Full steps and the one-time GitHub setup:
+[docs/RELEASING.md](docs/RELEASING.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## Project layout
@@ -207,7 +232,9 @@ app/src/main/java/lk/myfinance/
   ui/         Compose screens, theme, charts
 app/src/test/ Unit, integration and screenshot tests
 app/schemas/  Exported Room schemas (needed for migrations)
-docs/         Design spec and screenshots
+docs/         Design spec, releasing guide, screenshots
+scripts/      release.sh: build and verify a signed APK locally (never publishes)
+.github/      CI (tests, main→live guard) and Release (publishes from live)
 ```
 
 ## Documentation
@@ -218,11 +245,14 @@ docs/         Design spec and screenshots
 | [COLLABORATION.md](COLLABORATION.md) | How to contribute: workflow, privacy rules, adding banks, releases |
 | [AGENTS.md](AGENTS.md) | Instructions for AI coding agents working on this repo |
 | [CLAUDE.md](CLAUDE.md) | Claude Code entry point (imports AGENTS.md) |
+| [docs/RELEASING.md](docs/RELEASING.md) | How releases go main → live, and the GitHub setup that enforces it |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 | [docs/design-spec.md](docs/design-spec.md) | The original product and design spec |
 
 ## Roadmap
 
-- **Phase 1b (next):** spending habits (day × time), compare any two periods, limits report (streaks, overrides), CSV export.
+- **Notification capture (next):** read payment notifications from banking and wallet apps (bank apps, FriMi, Genie, card apps), so transactions that never send an SMS are captured too; deduplicated against SMS.
+- **Phase 1b:** spending habits (day × time), compare any two periods, limits report (streaks, overrides), CSV export.
 - **Phase 2:** an AI coach that explains your spending and helps set limits, designed to keep data on-device or share only what you approve.
 - More verified bank formats (send anonymised samples).
 

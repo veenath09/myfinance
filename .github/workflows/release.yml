@@ -1,0 +1,139 @@
+# Releases go through main to live:
+#   feature branch → PR → main  (CI, review)
+#   main → PR → live            (only from main; see ci.yml "live-source")
+#   push to live → this workflow → GitHub Release
+#
+# Runs on every push to live. It only releases when versionName in app/build.gradle.kts is new
+# (no v<version> tag yet); otherwise it does nothing. To ship: bump versionCode + versionName and
+# add a CHANGELOG section via a PR into main, then open a PR from main into live and merge it.
+#
+# The signing key lives only in the "release" GitHub Environment's secrets (never in the repo).
+# Restrict that environment to the live branch and require the maintainer's approval (docs/RELEASING.md).
+name: Release
+
+on:
+  push:
+    branches: [live]
+  workflow_dispatch: # re-run by hand (still only from live)
+
+permissions:
+  contents: write # create the tag and the GitHub Release
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags too
+
+      - name: Only from live
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/live" ]; then
+            echo "::error::Releases only run from live (got $GITHUB_REF)"; exit 1
+          fi
+
+      - name: Everything on live came through main
+        run: |
+          git fetch origin main
+          # Commits on live that aren't on main may only be the merge commits that brought main in.
+          extra=$(git rev-list --no-merges origin/main..HEAD)
+          if [ -n "$extra" ]; then
+            echo "::error::live has commits that never went through main:"; git log --oneline --no-merges origin/main..HEAD; exit 1
+          fi
+
+      - name: Is this a new version?
+        id: v
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released; nothing to do."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::versionName is $version but CHANGELOG.md has no '## [$version]' section"; exit 1
+          else
+            echo "New version $version: releasing."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release # holds the signing secrets; restricted to live, needs approval
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Write the signing key (temporary, this runner only)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Signing secrets are missing (see docs/RELEASING.md)"; exit 1; fi
+          mkdir -p signing
+          echo "$KEYSTORE_BASE64" | base64 -d > signing/release.jks
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > signing/keystore.properties
+
+      - name: Build signed APK
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf signing
+
+      - name: Verify signature, name the APK, checksum
+        id: apk
+        run: |
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee signer.txt
+          out="myfinance-v$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$out"
+          sha256sum "$out" > "$out.sha256"
+          echo "file=$out" >> "$GITHUB_OUTPUT"
+          echo "cert=$(sed -n 's/.*certificate SHA-256 digest: //p' signer.txt | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "---"
+            echo "**Install:** download \`${{ steps.apk.outputs.file }}\` and follow *Install on your phone* in the README."
+            echo "**Verify:** \`sha256sum -c ${{ steps.apk.outputs.file }}.sha256\`. Signing certificate SHA-256: \`${{ steps.apk.outputs.cert }}\`"
+          } >> notes.md
+
+      - name: Tag this live commit and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" \
+            "${{ steps.apk.outputs.file }}" "${{ steps.apk.outputs.file }}.sha256" \
+            --target "$GITHUB_SHA" --title "MyFinance v$VERSION" --notes-file notes.md

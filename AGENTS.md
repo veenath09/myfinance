@@ -46,6 +46,7 @@ after any UI change. Passing tests don't catch invisible text, overflow or clipp
 7. **Keep security in place:** `secureWindow()`, the biometric gate, SQLCipher, the route allow-list, private notifications, `allowBackup=false`. Don't weaken them to make something easier.
 8. **Don't touch signing.** Never generate, move, print or commit keys or `keystore.properties`.
 9. **Live SMS are PENDING.** Only history imports and remembered merchants auto-confirm. Don't make the app silently confirm new spending.
+10. **Releases only go feature branch → `main` → `live`.** Open PRs into `main`. Never push to `live`, open PRs into `live` (except a `main` → `live` release PR when asked), create or push `v*` tags, publish GitHub Releases, or add another publishing path. Don't edit `.github/workflows/release.yml` or `docs/RELEASING.md` unless asked. Don't bump `versionCode`/`versionName` unless asked to prepare a release.
 
 ## Conventions
 
@@ -72,4 +73,5 @@ after any UI change. Passing tests don't catch invisible text, overflow or clipp
 - [ ] UI changes: screenshots regenerated and actually looked at, dark **and** light.
 - [ ] No personal data added (`git diff` reviewed).
 - [ ] Docs updated if behaviour changed (README features, ARCHITECTURE flows).
+- [ ] User-facing change? Add a line under `## [Unreleased]` in `CHANGELOG.md`.
 - [ ] Say plainly what wasn't verified (for example "not run on a device").
