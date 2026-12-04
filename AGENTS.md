@@ -29,6 +29,7 @@ after any UI change. Passing tests don't catch invisible text, overflow or clipp
 | What happens to a parsed SMS (duplicates, transfers, balances, limits) | `data/Ledger.kt` (`addParsed`, `applyBalance`, `checkLimits`) + `LedgerTest` |
 | Limit maths | `domain/LimitsEngine.kt` + `DomainTest` |
 | Budget / safe-to-spend / goals | `domain/BudgetMath.kt`, `ui/Snapshot.kt` |
+| Finance months (month start day, moved incomes) | `domain/FinanceMonth.kt`, `Ledger.financeMonthOf` / `txnsInMonth` / `setFinanceMonth` + `FinanceMonthTest`, `LedgerTest` |
 | Analytics and place/group totals | `data/Analytics.kt`, `data/Insights.kt` + `InsightsTest` |
 | Database tables | `data/Entities.kt`, `data/Database.kt` (+ migration + `MigrationTest`) |
 | Screens | `ui/*Screen*.kt`; shared pieces in `ui/Common.kt`, `ui/Theme.kt`, `ui/Charts.kt` |

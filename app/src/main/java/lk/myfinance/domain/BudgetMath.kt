@@ -16,10 +16,11 @@ object BudgetMath {
      * AHEAD (amber) when the share of the budget spent is more than 10 points ahead of
      * the share of the month that has passed.
      */
-    fun pace(spentMinor: Long, budgetMinor: Long, today: LocalDate): Pace {
+    /** [dayIndex] is today's day number in the (finance) month, [daysInMonth] its length. */
+    fun pace(spentMinor: Long, budgetMinor: Long, dayIndex: Int, daysInMonth: Int): Pace {
         if (budgetMinor <= 0) return if (spentMinor > 0) Pace.OVER else Pace.ON_TRACK
         if (spentMinor > budgetMinor) return Pace.OVER
-        val monthFraction = today.dayOfMonth.toDouble() / today.lengthOfMonth()
+        val monthFraction = dayIndex.toDouble() / daysInMonth
         val spentFraction = spentMinor.toDouble() / budgetMinor
         return if (spentFraction > monthFraction + 0.10) Pace.AHEAD else Pace.ON_TRACK
     }
@@ -38,8 +39,10 @@ object BudgetMath {
         upcomingPlansMinor: Long,
         today: LocalDate,
         dailyCapMinor: Long?,
+        /** Last day of the (finance) month today is in. */
+        monthLastDay: LocalDate = today.withDayOfMonth(today.lengthOfMonth()),
     ): Long {
-        val daysLeft = today.lengthOfMonth() - today.dayOfMonth + 1
+        val daysLeft = (ChronoUnit.DAYS.between(today, monthLastDay) + 1).coerceAtLeast(1).toInt()
         val pool = monthlySpendableMinor - spentBeforeTodayMinor - upcomingPlansMinor
         val perDay = if (pool <= 0) 0 else pool / daysLeft
         val fromBudget = perDay - spentTodayMinor

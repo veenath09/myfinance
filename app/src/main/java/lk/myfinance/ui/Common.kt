@@ -93,6 +93,11 @@ val dayFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, d MMM")
 val shortDate: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
 val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
 val monthFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM yyyy")
+val shortMonthFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM")
+
+/** "25 Nov – 24 Dec" for a finance month. */
+fun monthRange(m: java.time.YearMonth, startDay: Int): String =
+    "${lk.myfinance.domain.FinanceMonth.start(m, startDay).format(shortDate)} – ${lk.myfinance.domain.FinanceMonth.last(m, startDay).format(shortDate)}"
 
 fun Long.toLocalDateTime(zone: ZoneId = ZoneId.systemDefault()) = Instant.ofEpochMilli(this).atZone(zone).toLocalDateTime()
 

@@ -156,13 +156,20 @@ val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
     }
 }
 
+/** v2 → v3: an income can be moved to another finance month. Existing rows keep null (their own month). */
+val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `Txn` ADD COLUMN `financeMonth` INTEGER")
+    }
+}
+
 @Database(
     entities = [
         Account::class, Category::class, Txn::class, UnparsedSms::class, MerchantRule::class,
         SpendLimit::class, PendingLimitChange::class, LimitEvent::class, IncomeSource::class,
         BudgetLine::class, SavingsGoal::class, Plan::class, MerchantGroup::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -184,7 +191,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun build(context: Context): AppDatabase {
             System.loadLibrary("sqlcipher")
             val factory = net.zetetic.database.sqlcipher.SupportOpenHelperFactory(lk.myfinance.security.DbKey.passphrase(context))
-            return Room.databaseBuilder(context, AppDatabase::class.java, "myfinance.db").openHelperFactory(factory).addMigrations(MIGRATION_1_2).build()
+            return Room.databaseBuilder(context, AppDatabase::class.java, "myfinance.db").openHelperFactory(factory).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
         }
 
         val DEFAULT_CATEGORIES = listOf(

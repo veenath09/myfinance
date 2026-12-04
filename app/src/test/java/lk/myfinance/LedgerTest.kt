@@ -29,6 +29,7 @@ import lk.myfinance.domain.Strength
 import lk.myfinance.domain.TxnType
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -185,6 +187,54 @@ class LedgerTest {
         val pid = db.plans().upsert(Plan(kind = PlanKind.BILL, name = "CEB", amountMinor = 450_000, dueDay = due.toEpochDay(), recurrence = Recurrence.MONTHLY, categoryId = null))
         ledger.markPlanDone(db.plans().getAll().first { it.id == pid })
         assertEquals(LocalDate.of(2027, 1, 5), LocalDate.ofEpochDay(db.plans().getAll().single().dueDay))
+    }
+
+    private fun at(d: LocalDate) = d.atTime(10, 0).atZone(ledger.zone).toInstant().toEpochMilli()
+
+    @Test fun movingOneIncomeChangesOnlyThatIncome() = runBlocking {
+        val salary = cat("Income").id
+        val early = ledger.addManual(TxnType.CREDIT, 15_000_000, lk.myfinance.domain.Currency.LKR, null, "Employer", salary, null, at(LocalDate.of(2026, 11, 28)))
+        val other = ledger.addManual(TxnType.CREDIT, 500_000, lk.myfinance.domain.Currency.LKR, null, "Refund", salary, null, at(LocalDate.of(2026, 11, 20)))
+        val nov = YearMonth.of(2026, 11)
+        val dec = YearMonth.of(2026, 12)
+        assertEquals(setOf(early, other), ledger.txnsInMonth(nov).first().map { it.id }.toSet())
+
+        ledger.setFinanceMonth(early, dec)
+        assertEquals(202612, db.txns().get(early)!!.financeMonth)
+        assertNull(db.txns().get(other)!!.financeMonth)
+        assertEquals(listOf(other), ledger.txnsInMonth(nov).first().map { it.id })
+        assertEquals(listOf(early), ledger.txnsInMonth(dec).first().map { it.id })
+        assertTrue(ledger.isMoved(db.txns().get(early)!!))
+
+        // Moving it back to its own month clears the override.
+        ledger.setFinanceMonth(early, nov)
+        assertNull(db.txns().get(early)!!.financeMonth)
+        assertEquals(setOf(early, other), ledger.txnsInMonth(nov).first().map { it.id }.toSet())
+    }
+
+    @Test fun monthStartDayDecidesWhichMonthATransactionIsIn() = runBlocking {
+        ledger.settings.setMonthStartDay(25)
+        ledger.settingsState.first { it.monthStartDay == 25 }
+        try {
+            val pay = ledger.addManual(TxnType.CREDIT, 15_000_000, lk.myfinance.domain.Currency.LKR, null, "Employer", cat("Income").id, null, at(LocalDate.of(2026, 11, 26)))
+            val spend = ledger.addManual(TxnType.DEBIT, 120_000, lk.myfinance.domain.Currency.LKR, null, "Kottu", null, null, at(LocalDate.of(2026, 11, 24)))
+            assertEquals(listOf(pay), ledger.txnsInMonth(YearMonth.of(2026, 12)).first().map { it.id })
+            assertEquals(listOf(spend), ledger.txnsInMonth(YearMonth.of(2026, 11)).first().map { it.id })
+        } finally {
+            ledger.settings.setMonthStartDay(1)
+        }
+    }
+
+    @Test fun liveBankSmsOutcomeIsRecordedWithoutTheText() = runBlocking {
+        ledger.ingestSms("SAMPATHTXN", "LKR 1,500.00 debited from AC **4321 at FASHIONHUB", now, live = true)
+        var st = ledger.settings.get()
+        assertTrue(st.lastLiveSmsAt > 0)
+        assertTrue(st.lastLiveSmsOutcome, st.lastLiveSmsOutcome.startsWith("SAMPATHTXN"))
+        assertFalse(st.lastLiveSmsOutcome.contains("FASHIONHUB"))
+        // A personal message is not recorded at all.
+        ledger.ingestSms("+94770000000", "see you at 5", now + 1, live = true)
+        st = ledger.settings.get()
+        assertTrue(st.lastLiveSmsOutcome.startsWith("SAMPATHTXN"))
     }
 
     @Test fun rejectRevertsBalance() = runBlocking {

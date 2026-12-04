@@ -2,13 +2,18 @@ package lk.myfinance.data
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import lk.myfinance.domain.Categorizer
 import lk.myfinance.domain.Currency
+import lk.myfinance.domain.FinanceMonth
 import lk.myfinance.domain.LimitsEngine
 import lk.myfinance.domain.Matching
 import lk.myfinance.domain.Money
@@ -34,6 +39,7 @@ interface LedgerEvents {
     fun onLimitCrossed(limit: SpendLimit, threshold: Int, breached: Boolean, spentMinor: Long, capMinor: Long?, count: Int)
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class Ledger(
     val db: AppDatabase,
     val settings: SettingsRepo,
@@ -58,16 +64,52 @@ class Ledger(
     val groups: StateFlow<List<MerchantGroup>> = db.groups().observeAll().stateIn(scope, SharingStarted.Eagerly, emptyList())
     val reasonNeeded: StateFlow<List<Long>> = db.limitEvents().observeReasonNeeded().stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    fun txnsInMonth(month: YearMonth): Flow<List<Txn>> {
-        val from = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val to = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return db.txns().observeBetween(from, to)
-    }
+    // ---------- Finance months ----------
+    val monthStartDay: Int get() = settingsState.value.monthStartDay
+
+    /** The finance month today is in. */
+    fun currentMonth(): YearMonth = FinanceMonth.of(LocalDate.now(zone), monthStartDay)
+    fun monthStart(m: YearMonth): LocalDate = FinanceMonth.start(m, monthStartDay)
+    fun monthLast(m: YearMonth): LocalDate = FinanceMonth.last(m, monthStartDay)
+    fun monthDays(m: YearMonth): Int = FinanceMonth.lengthInDays(m, monthStartDay)
+
+    fun dateOf(t: Txn): LocalDate = Instant.ofEpochMilli(t.occurredAt).atZone(zone).toLocalDate()
+
+    /** The finance month [t] counts toward: the month it was moved to, else the one its date falls in. */
+    fun financeMonthOf(t: Txn, startDay: Int = monthStartDay): YearMonth =
+        t.financeMonth?.let(FinanceMonth::fromKey) ?: FinanceMonth.of(dateOf(t), startDay)
+
+    /** True when [t] was moved away from the month its date falls in. */
+    fun isMoved(t: Txn): Boolean = t.financeMonth != null && financeMonthOf(t) != FinanceMonth.of(dateOf(t), monthStartDay)
+
+    /**
+     * Transactions counting toward finance month [month]. Reads a wide window, because a moved
+     * income can sit up to two months away, then keeps those that belong.
+     */
+    fun txnsInMonth(month: YearMonth): Flow<List<Txn>> = settingsState
+        .map { it.monthStartDay }
+        .distinctUntilChanged()
+        .flatMapLatest { sd ->
+            val from = FinanceMonth.start(month.minusMonths(2), sd).atStartOfDay(zone).toInstant().toEpochMilli()
+            val to = FinanceMonth.endExclusive(month.plusMonths(2), sd).atStartOfDay(zone).toInstant().toEpochMilli()
+            db.txns().observeBetween(from, to).map { list -> list.filter { financeMonthOf(it, sd) == month } }
+        }
 
     /** From a week before this month began: enough for any day/week/month limit plus yesterday's rollover. */
-    fun recentTxns(): Flow<List<Txn>> {
-        val from = LocalDate.now(zone).withDayOfMonth(1).minusDays(8).atStartOfDay(zone).toInstant().toEpochMilli()
-        return db.txns().observeBetween(from, Long.MAX_VALUE)
+    fun recentTxns(): Flow<List<Txn>> = db.txns().observeBetween(recentFrom(LocalDate.now(zone)), Long.MAX_VALUE)
+
+    private fun recentFrom(today: LocalDate): Long {
+        val monthStart = minOf(today.withDayOfMonth(1), FinanceMonth.start(FinanceMonth.of(today, monthStartDay), monthStartDay))
+        return monthStart.minusDays(8).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+
+    /** Count an income toward finance month [month] (null puts it back in its own month). Only that one transaction changes. */
+    suspend fun setFinanceMonth(txnId: Long, month: YearMonth?) {
+        val t = db.txns().get(txnId) ?: return
+        // Read the saved start day, not the cached one, so a just-changed setting is respected.
+        val natural = FinanceMonth.of(dateOf(t), settings.get().monthStartDay)
+        val key = month?.takeIf { it != natural }?.let(FinanceMonth::key)
+        db.txns().update(t.copy(financeMonth = key))
     }
 
     fun budgetFor(month: YearMonth): Flow<List<BudgetLine>> = db.budget().observeMonth(monthKey(month))
@@ -111,7 +153,8 @@ class Ledger(
      */
     suspend fun ingestSms(sender: String, body: String, receivedAt: Long, live: Boolean): Long? = ingestLock.withLock {
         val s = settings.get()
-        when (val r = SmsParser.parse(sender, body, s.senders)) {
+        val r = SmsParser.parse(sender, body, s.senders)
+        val id = when (r) {
             is ParseResult.Parsed -> addParsed(r.sms, sender, body, receivedAt, live)
             ParseResult.Unparsed -> {
                 if (db.unparsed().count(sender, body) == 0) db.unparsed().insert(UnparsedSms(sender = sender, body = body, receivedAt = receivedAt))
@@ -119,6 +162,18 @@ class Ledger(
             }
             else -> null
         }
+        // For the SMS check in Settings: only messages from a bank, and only what happened, never the text.
+        if (live && (r is ParseResult.Parsed || SmsParser.isAllowedSender(sender, s.senders))) {
+            val outcome = when {
+                r is ParseResult.Parsed && id != null -> "Added"
+                r is ParseResult.Parsed -> "Skipped: already added, or its account has SMS tracking off"
+                r == ParseResult.Unparsed -> "Couldn't read it. It's in Review"
+                r is ParseResult.Ignored -> "Ignored (${r.reason})"
+                else -> "Not a transaction"
+            }
+            settings.setLastLiveSms(receivedAt, "$sender · $outcome")
+        }
+        id
     }
 
     private suspend fun addParsed(p: ParsedSms, sender: String, body: String, at: Long, live: Boolean): Long? {
@@ -278,13 +333,13 @@ class Ledger(
         var needsReason = false
         val s = settings.get()
         val now = ZonedDateTime.now(zone)
-        val from = now.toLocalDate().withDayOfMonth(1).minusDays(8).atStartOfDay(zone).toInstant().toEpochMilli()
+        val from = recentFrom(now.toLocalDate())
         val all = spendItems(db.txns().getBetween(from, Long.MAX_VALUE), cats, s)
         val newItem = all.firstOrNull { it.id == t.id } ?: return false
         val existing = all.filter { it.id != t.id }
 
         for (limit in db.limits().getActive()) {
-            val c = LimitsEngine.crossing(limit.toRule(), existing, newItem, now) ?: continue
+            val c = LimitsEngine.crossing(limit.toRule(), existing, newItem, now, s.monthStartDay) ?: continue
             val since = c.status.periodStart.toInstant().toEpochMilli()
             val kind = if (c.breached) LimitEventKind.BREACH else LimitEventKind.THRESHOLD
             // Alert once per threshold per period.

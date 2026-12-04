@@ -3,6 +3,7 @@ package lk.myfinance.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.items
@@ -34,13 +35,17 @@ import lk.myfinance.data.BudgetKind
 import lk.myfinance.data.Category
 import lk.myfinance.data.IncomeSource
 import lk.myfinance.domain.BudgetMath
+import lk.myfinance.domain.FinanceMonth
 import lk.myfinance.domain.Pace
 import java.time.YearMonth
 
 @Composable
 fun BudgetScreen(nav: (String) -> Unit) {
     val ledger = ledger()
-    var month by remember { mutableStateOf(YearMonth.now()) }
+    val settings by ledger.settingsState.collectAsStateWithLifecycle()
+    val sd = settings.monthStartDay
+    val current = FinanceMonth.of(java.time.LocalDate.now(ledger.zone), sd)
+    var month by remember(sd) { mutableStateOf(current) }
     LaunchedEffect(month) { ledger.ensureBudget(month) }
     val snap = rememberSnapshot(month)
     val accounts by ledger.accounts.collectAsStateWithLifecycle()
@@ -48,13 +53,17 @@ fun BudgetScreen(nav: (String) -> Unit) {
     var editingIncome by remember { mutableStateOf<IncomeSource?>(null) }
     var addingIncome by remember { mutableStateOf(false) }
     var editingLine by remember { mutableStateOf<Category?>(null) }
-    val isCurrent = month == YearMonth.now()
+    var moving by remember { mutableStateOf<lk.myfinance.data.Txn?>(null) }
+    val isCurrent = month == current
 
     ScreenList("") {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ month = month.minusMonths(1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Previous month") }
-                Text(month.format(monthFmt), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(month.format(monthFmt), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                    if (sd != 1) Text(monthRange(month, sd), fontSize = 12.sp, color = MaterialTheme.ext.muted)
+                }
                 IconButton({ month = month.plusMonths(1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Next month") }
             }
         }
@@ -97,6 +106,28 @@ fun BudgetScreen(nav: (String) -> Unit) {
                 }
                 val unmatched = snap.incomeReceived - snap.receivedBySource.values.sum()
                 if (unmatched > 0) LabeledRow("Other money in", ledger.fmt(unmatched))
+                // Each payment received: tap Move to count it toward another month (e.g. salary that came early).
+                val received = snap.txns.filter { t -> t.type == lk.myfinance.domain.TxnType.CREDIT && (t.categoryId?.let { snap.cats[it]?.isIncome } ?: true) }
+                if (received.isNotEmpty()) {
+                    SectionLabel("Received", Modifier.padding(top = 6.dp))
+                    received.forEach { t ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { moving = t },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(t.merchant?.let(lk.myfinance.data.Insights::pretty) ?: "Money in", fontSize = 14.sp, maxLines = 1)
+                                Text(
+                                    ledger.dateOf(t).format(shortDate) +
+                                        if (ledger.isMoved(t)) " · moved from ${FinanceMonth.of(ledger.dateOf(t), sd).format(shortMonthFmt)}" else "",
+                                    fontSize = 12.sp, color = e.muted,
+                                )
+                            }
+                            Text(ledger.fmt(ledger.toLkr(t.amountMinor, t.currency)), fontSize = 13.sp)
+                            Text("Move", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
         }
         item {
@@ -125,7 +156,7 @@ fun BudgetScreen(nav: (String) -> Unit) {
             val line = lineByCat[c.id]
             val spent = if (c.defaultKind == BudgetKind.SAVINGS) line?.assignedMinor ?: 0 else snap.spendByCat[c.id] ?: 0
             val budget = line?.assignedMinor ?: 0
-            val pace = if (isCurrent) BudgetMath.pace(spent, budget, snap.today) else if (spent > budget) Pace.OVER else Pace.ON_TRACK
+            val pace = if (isCurrent) BudgetMath.pace(spent, budget, FinanceMonth.dayIndex(snap.today, month, sd), FinanceMonth.lengthInDays(month, sd)) else if (spent > budget) Pace.OVER else Pace.ON_TRACK
             val color = when (pace) {
                 Pace.OVER -> e.locked
                 Pace.AHEAD -> e.warnBar
@@ -168,12 +199,13 @@ fun BudgetScreen(nav: (String) -> Unit) {
         }
         if (isCurrent && snap.spendable != null) item {
             Text(
-                "Spent ${ledger.fmt(snap.spentMonth)} of ${ledger.fmt(snap.spendable)} this month · ${snap.today.lengthOfMonth() - snap.today.dayOfMonth} days left",
+                "Spent ${ledger.fmt(snap.spentMonth)} of ${ledger.fmt(snap.spendable)} this month · ${java.time.temporal.ChronoUnit.DAYS.between(snap.today, FinanceMonth.last(month, sd))} days left",
                 fontSize = 12.sp, color = e.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
             )
         }
     }
 
+    moving?.let { MoveIncomeDialog(it) { moving = null } }
     if (addingIncome || editingIncome != null) IncomeDialog(editingIncome) { addingIncome = false; editingIncome = null }
     editingLine?.let { c -> BudgetLineDialog(month, c, snap.lines.firstOrNull { it.categoryId == c.id }?.assignedMinor) { editingLine = null } }
 }

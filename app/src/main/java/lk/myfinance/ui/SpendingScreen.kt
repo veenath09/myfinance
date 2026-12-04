@@ -47,12 +47,14 @@ import java.time.format.DateTimeFormatter
 
 private enum class Span(val label: String) { THIS_MONTH("This month"), LAST_MONTH("Last month"), THREE_MONTHS("3 months"), THIS_YEAR("This year") }
 
-private fun Span.range(today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): Pair<Long, Long> {
-    val first = today.withDayOfMonth(1)
+/** Month spans follow the finance month ([startDay]); "This year" is the calendar year. */
+private fun Span.range(startDay: Int, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): Pair<Long, Long> {
+    val m = lk.myfinance.domain.FinanceMonth.of(today, startDay)
+    fun start(ym: java.time.YearMonth) = lk.myfinance.domain.FinanceMonth.start(ym, startDay)
     val (from, to) = when (this) {
-        Span.THIS_MONTH -> first to first.plusMonths(1)
-        Span.LAST_MONTH -> first.minusMonths(1) to first
-        Span.THREE_MONTHS -> first.minusMonths(2) to first.plusMonths(1)
+        Span.THIS_MONTH -> start(m) to start(m.plusMonths(1))
+        Span.LAST_MONTH -> start(m.minusMonths(1)) to start(m)
+        Span.THREE_MONTHS -> start(m.minusMonths(2)) to start(m.plusMonths(1))
         Span.THIS_YEAR -> today.withDayOfYear(1) to today.withDayOfYear(1).plusYears(1)
     }
     return from.atStartOfDay(zone).toInstant().toEpochMilli() to to.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -67,7 +69,8 @@ fun SpendingScreen(onBack: () -> Unit) {
     val e = MaterialTheme.ext
     var span by rememberSaveable { mutableStateOf(Span.THIS_MONTH) }
     var tab by rememberSaveable { mutableStateOf(0) }
-    val (from, to) = remember(span) { span.range() }
+    val startDay = ledger.settingsState.collectAsStateWithLifecycle().value.monthStartDay
+    val (from, to) = remember(span, startDay) { span.range(startDay) }
     val txns by remember(from, to) { ledger.db.txns().observeBetween(from, to) }.collectAsStateWithLifecycle(emptyList())
     val allTxns by remember { ledger.allTxns }.collectAsStateWithLifecycle(emptyList())
     val cats by ledger.categories.collectAsStateWithLifecycle()

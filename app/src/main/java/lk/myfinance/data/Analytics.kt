@@ -20,8 +20,10 @@ object Analytics {
         txns: List<Txn>, from: LocalDate, toExclusive: LocalDate,
         isSpend: (Txn) -> Boolean, isIncome: (Txn) -> Boolean, toLkr: (Txn) -> Long,
         zone: ZoneId = ZoneId.systemDefault(),
+        /** Which day a transaction is shown on; moved incomes are pinned inside their finance month. */
+        dayOf: (Txn) -> LocalDate = { Instant.ofEpochMilli(it.occurredAt).atZone(zone).toLocalDate() },
     ): List<DayTotals> {
-        val byDay = txns.groupBy { Instant.ofEpochMilli(it.occurredAt).atZone(zone).toLocalDate() }
+        val byDay = txns.groupBy(dayOf)
         return generateSequence(from) { it.plusDays(1) }.takeWhile { it < toExclusive }.map { d ->
             val list = byDay[d].orEmpty()
             val spends = list.filter(isSpend)
@@ -34,8 +36,10 @@ object Analytics {
         txns: List<Txn>, first: YearMonth, last: YearMonth,
         isSpend: (Txn) -> Boolean, isIncome: (Txn) -> Boolean, toLkr: (Txn) -> Long,
         zone: ZoneId = ZoneId.systemDefault(),
+        /** The (finance) month a transaction counts toward. */
+        monthOf: (Txn) -> YearMonth = { YearMonth.from(Instant.ofEpochMilli(it.occurredAt).atZone(zone)) },
     ): List<MonthTotals> {
-        val byMonth = txns.groupBy { YearMonth.from(Instant.ofEpochMilli(it.occurredAt).atZone(zone)) }
+        val byMonth = txns.groupBy(monthOf)
         return generateSequence(first) { it.plusMonths(1) }.takeWhile { it <= last }.map { m ->
             val list = byMonth[m].orEmpty()
             val spends = list.filter(isSpend)
@@ -46,7 +50,7 @@ object Analytics {
     /** Running total of spending, day by day. */
     fun cumulative(days: List<DayTotals>): List<Long> = days.runningFold(0L) { acc, d -> acc + d.spent }.drop(1)
 
-    /** Spending up to and including day [dayOfMonth] (capped at the month's length). */
+    /** Spending up to and including day number [dayOfMonth] of the month (capped at the month's length). */
     fun spentByDay(days: List<DayTotals>, dayOfMonth: Int): Long = days.take(dayOfMonth.coerceAtMost(days.size)).sumOf { it.spent }
 
     /** Percent change from [before] to [now]; null when there's nothing to compare against. */

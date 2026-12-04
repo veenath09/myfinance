@@ -34,6 +34,18 @@ object SmsImporter {
     fun hasPermission(context: Context) =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
 
+    /** Live SMS permission: without it Android never tells the app a message arrived. */
+    fun canReceive(context: Context) =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+
+    /** Picks up anything that arrived since the last scan (as new, so it's confirmed and notified like live SMS). */
+    suspend fun catchUp(context: Context): Int {
+        val s = context.app.ledger.settings.get()
+        if (!s.onboarded || !hasPermission(context)) return 0
+        val since = if (s.lastSmsScanAt > 0) s.lastSmsScanAt else System.currentTimeMillis() - 24L * 3600 * 1000
+        return import(context, since, liveAfter = since)
+    }
+
     /**
      * Reads the inbox from [since]. History (older than [liveAfter]) is imported silently as
      * confirmed; newer messages the receiver may have missed are treated as live.

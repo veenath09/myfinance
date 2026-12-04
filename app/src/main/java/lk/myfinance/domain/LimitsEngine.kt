@@ -59,17 +59,19 @@ data class Crossing(val threshold: Int, val breached: Boolean, val status: Limit
 
 object LimitsEngine {
 
-    fun periodBounds(period: Period, now: ZonedDateTime): Pair<ZonedDateTime, ZonedDateTime> {
+    /** Monthly limits follow the finance month ([monthStartDay]); weeks start on Monday. */
+    fun periodBounds(period: Period, now: ZonedDateTime, monthStartDay: Int = 1): Pair<ZonedDateTime, ZonedDateTime> {
         val day = now.toLocalDate()
+        val fm = FinanceMonth.of(day, monthStartDay)
         val start = when (period) {
             Period.DAY -> day
             Period.WEEK -> day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-            Period.MONTH -> day.withDayOfMonth(1)
+            Period.MONTH -> FinanceMonth.start(fm, monthStartDay)
         }.atStartOfDay(now.zone)
         val end = when (period) {
             Period.DAY -> start.plusDays(1)
             Period.WEEK -> start.plusWeeks(1)
-            Period.MONTH -> start.plusMonths(1)
+            Period.MONTH -> FinanceMonth.endExclusive(fm, monthStartDay).atStartOfDay(now.zone)
         }
         return start to end
     }
@@ -107,9 +109,9 @@ object LimitsEngine {
         return sum to n
     }
 
-    fun status(rule: LimitRule, items: List<SpendItem>, now: ZonedDateTime): LimitStatus {
+    fun status(rule: LimitRule, items: List<SpendItem>, now: ZonedDateTime, monthStartDay: Int = 1): LimitStatus {
         val zone = now.zone
-        val (start, end) = periodBounds(rule.period, now)
+        val (start, end) = periodBounds(rule.period, now, monthStartDay)
         val (spent, count) = sumIn(rule, items, start, end, zone)
 
         var rollover = 0L
@@ -138,10 +140,10 @@ object LimitsEngine {
      * Called when [newItem] arrives. Returns the highest threshold it newly crossed, or null.
      * [existing] must not contain [newItem].
      */
-    fun crossing(rule: LimitRule, existing: List<SpendItem>, newItem: SpendItem, now: ZonedDateTime): Crossing? {
+    fun crossing(rule: LimitRule, existing: List<SpendItem>, newItem: SpendItem, now: ZonedDateTime, monthStartDay: Int = 1): Crossing? {
         if (!rule.active || !matches(rule, newItem, now.zone)) return null
-        val before = status(rule, existing, now)
-        val after = status(rule, existing + newItem, now)
+        val before = status(rule, existing, now, monthStartDay)
+        val after = status(rule, existing + newItem, now, monthStartDay)
         if (after.breached && !before.breached) return Crossing(100, true, after)
         val crossed = rule.thresholds.sorted().filter { t ->
             before.fraction * 100 < t && after.fraction * 100 >= t

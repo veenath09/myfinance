@@ -84,7 +84,7 @@ erDiagram
 
 | Entity | Notes |
 |---|---|
-| `Txn` | `type` DEBIT/CREDIT/TRANSFER, `amountMinor` + `currency`, `merchant` + `merchantKey` (normalised), `status` PENDING/CONFIRMED/REJECTED, `source` SMS/MANUAL, `smsBody` (cleared after 30 days), `reference`, `transferPairId`, `balanceAfterMinor` |
+| `Txn` | `type` DEBIT/CREDIT/TRANSFER, `amountMinor` + `currency`, `merchant` + `merchantKey` (normalised), `status` PENDING/CONFIRMED/REJECTED, `source` SMS/MANUAL, `smsBody` (cleared after 30 days), `reference`, `transferPairId`, `balanceAfterMinor`, `financeMonth` (yyyyMM; set only on an income the user moved to another month, else null) |
 | `Account` | BANK, CARD, WALLET, CASH or DEPOSIT; `last4` matches SMS; `balanceMinor` + `balanceUpdatedAt`; `includeInBudget`, `trackSms`; cards have `creditLimitMinor`, `dueDay` |
 | `Category` | Seeded defaults; flags `isNeed`, `isIncome`, `isTransfer`; `defaultKind` |
 | `BudgetLine` | Primary key `(month yyyyMM, categoryId)`; `kind` FIXED / FLEXIBLE / SAVINGS |
@@ -94,12 +94,23 @@ erDiagram
 | `MerchantRule` | Remembered merchant → category (auto-confirms future SMS from that merchant) |
 | `IncomeSource`, `SavingsGoal`, `Plan`, `UnparsedSms`, `MerchantGroup` | As named. `MerchantGroup.members` is merchant keys joined with `|` |
 
-Settings that aren't money data (currency, theme, rate, senders allow-list, partner phone, active blocks) live in DataStore (`SettingsRepo`).
+Settings that aren't money data (currency, theme, rate, month start day, senders allow-list, partner phone, active blocks) live in DataStore (`SettingsRepo`).
+
+### Finance months
+
+`domain/FinanceMonth` turns a start day (1–28, `Settings.monthStartDay`) into month ranges. A month starting on the 16th or later is
+named after the month it ends in (start 25 → "December" = 25 Nov – 24 Dec); otherwise after the month it starts in. Day 1 is the calendar month.
+
+- `Ledger.financeMonthOf(t)` = `t.financeMonth` if the user moved it, else the finance month of its date.
+- `Ledger.txnsInMonth(m)` reads a window two months either side and keeps transactions whose `financeMonthOf` is `m`, so a moved income shows up in its new month and not its old one.
+- `Ledger.setFinanceMonth(id, m)` moves one transaction; moving it back to its own month clears the field. Nothing else is rewritten.
+- `BudgetMath` (pace, safe-to-spend days left), `LimitsEngine` (MONTH period), `Snapshot`, Budget, Plans, Spending and Analytics all take the start day. Analytics pins a moved income to the first or last day of its new month in the day-by-day view.
+- `BudgetLine.month` keys stay `yyyyMM` and mean the finance month of that name.
 
 ### Migrations
 
 - Schemas are exported to `app/schemas/` and **must be committed**.
-- Every version bump needs a `Migration` in `Database.kt` (see `MIGRATION_1_2`), registered in `AppDatabase.build`, and a test in `MigrationTest` using `MigrationTestHelper`.
+- Every version bump needs a `Migration` in `Database.kt` (see `MIGRATION_1_2`, `MIGRATION_2_3`), registered in `AppDatabase.build`, and a test in `MigrationTest` using `MigrationTestHelper`.
 - Never use `fallbackToDestructiveMigration`: it would delete a user's history.
 
 ## The SMS pipeline
@@ -150,7 +161,7 @@ sequenceDiagram
 - **Spending** (`Ledger.isSpend`): confirmed or pending DEBITs, not rejected, not in an account excluded from the budget, not in a Transfer or Income category.
 - **Income** (`Ledger.isIncome`): CREDITs in an Income category (or uncategorised).
 - **Safe to spend today** (`BudgetMath.safeToSpendToday`): (spendable budget − spent before today − upcoming plans this month) ÷ days left, minus today's spending, capped by the daily-limit status. Shown as 0 with "Over by …" when negative.
-- **Limits** (`LimitsEngine`): computes a `LimitStatus` per rule for its period (weeks start Monday). Windows can wrap midnight. A daily rollover carries yesterday's unused amount. `crossing` reports newly crossed thresholds (50/80/100% by default).
+- **Limits** (`LimitsEngine`): computes a `LimitStatus` per rule for its period (weeks start Monday; months are finance months). Windows can wrap midnight. A daily rollover carries yesterday's unused amount. `crossing` reports newly crossed thresholds (50/80/100% by default).
   - SOFT: notify.
   - FIRM: confirming a breaking transaction needs a typed reason (`reasonNeeded`), so the notification's Confirm opens the app.
   - HARD: `Ledger.saveLimit` applies tightening immediately; loosening or deleting creates a `PendingLimitChange` applied after 24 hours. A breach writes **blocks** (package + until) to settings, which `BlockerService` enforces by showing `LockActivity` over those apps. Overrides last 30 minutes and are logged.
@@ -183,13 +194,14 @@ Settings in DataStore are app-private but not encrypted. They hold no transactio
 
 - `SmsReceiver` handles live SMS immediately (`goAsync`, joined multipart).
 - `PeriodicWorker` (every 3 h): catch-up SMS scan since `lastSmsScanAt`, housekeeping (apply due limit changes, roll overdue plans, clear old SMS bodies), plan reminders (3 days before and on the day).
-- `MainActivity.onResume` also runs housekeeping and a catch-up scan once unlocked.
+- `MainActivity` runs housekeeping and `SmsImporter.catchUp` on resume when unlocked **and** right after unlocking (onResume fires before the biometric prompt finishes).
+- `Ledger.ingestSms` records the time and outcome (never the text) of the last live SMS from a bank sender in settings, shown by the *SMS check* in Settings.
 
 ## Testing strategy
 
 - `domain/` is covered by plain JUnit (`SmsParserTest`, `DomainTest`).
 - `Ledger` is covered end to end with Robolectric and an in-memory Room database (`LedgerTest`).
-- Database upgrades: `MigrationTest` builds a real v1 database from the exported schema.
+- Database upgrades: `MigrationTest` builds real v1 and v2 databases from the exported schemas.
 - UI: `ScreenshotTest` renders each screen with seeded sample data (a `TestApp` swaps in an in-memory, unencrypted database, because SQLCipher's native code doesn't load on the JVM). Look at the PNGs; they're how layout bugs get caught.
 - Robolectric runs offline against an `android-all` jar fetched by Gradle (see `app/build.gradle.kts`).
 

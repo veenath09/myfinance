@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import lk.myfinance.domain.Currency
+import lk.myfinance.domain.FinanceMonth
 import lk.myfinance.domain.SmsParser
 
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
@@ -41,6 +42,11 @@ data class Settings(
     val overrideCountdownMin: Int = 10,
     val blocks: List<Block> = emptyList(),
     val reminded: Set<String> = emptySet(),
+    /** Day of the month a finance month starts (1–28). 1 = calendar months. */
+    val monthStartDay: Int = 1,
+    /** When the live SMS receiver last ran, and what happened (no message text is stored). */
+    val lastLiveSmsAt: Long = 0,
+    val lastLiveSmsOutcome: String = "",
 )
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore("settings")
@@ -57,6 +63,9 @@ class SettingsRepo(private val context: Context) {
         val countdown = longPreferencesKey("countdown_min")
         val blocks = stringSetPreferencesKey("blocks")
         val reminded = stringSetPreferencesKey("reminded")
+        val monthStart = longPreferencesKey("month_start_day")
+        val lastLiveAt = longPreferencesKey("last_live_sms_at")
+        val lastLiveOutcome = stringPreferencesKey("last_live_sms_outcome")
     }
 
     val flow: Flow<Settings> = context.store.data.map { p ->
@@ -71,6 +80,9 @@ class SettingsRepo(private val context: Context) {
             overrideCountdownMin = (p[K.countdown] ?: 10L).toInt(),
             blocks = p[K.blocks].orEmpty().mapNotNull(::decodeBlock),
             reminded = p[K.reminded].orEmpty(),
+            monthStartDay = FinanceMonth.clampDay((p[K.monthStart] ?: 1L).toInt()),
+            lastLiveSmsAt = p[K.lastLiveAt] ?: 0,
+            lastLiveSmsOutcome = p[K.lastLiveOutcome].orEmpty(),
         )
     }
 
@@ -83,6 +95,8 @@ class SettingsRepo(private val context: Context) {
     suspend fun setLastScan(at: Long) = context.store.edit { it[K.lastScan] = at }
     suspend fun setSenders(s: Set<String>) = context.store.edit { it[K.senders] = s }
     suspend fun setPartner(phone: String) = context.store.edit { it[K.partner] = phone.trim() }
+    suspend fun setLastLiveSms(at: Long, outcome: String) = context.store.edit { it[K.lastLiveAt] = at; it[K.lastLiveOutcome] = outcome }
+    suspend fun setMonthStartDay(day: Int) = context.store.edit { it[K.monthStart] = FinanceMonth.clampDay(day).toLong() }
     suspend fun setCountdown(min: Int) = context.store.edit { it[K.countdown] = min.toLong() }
 
     suspend fun addReminded(key: String) = context.store.edit {

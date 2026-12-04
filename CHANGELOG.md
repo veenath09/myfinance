@@ -8,8 +8,20 @@ entries for people using the app, not for developers.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
 ### Added
+- **Finance months**: Settings → Finance month lets your month start on any day from 1 to 28, e.g. payday. With the 25th, "December" is 25 Nov – 24 Dec. Budgets, safe-to-spend, monthly limits, plans, Spending and Analytics all follow it. The default (day 1) changes nothing.
+- **Move an income to another month**: Budget lists each payment received, with *Move*. Editing money in also has *Counts toward* (month before, its own month, month after). Only incomes you move change; moved ones say "moved from Nov".
+- **SMS check** in Settings: shows whether SMS and notification permissions are on, when the last bank SMS was seen as it arrived and what happened to it (added, skipped, couldn't read). Also has a *Check for missed messages* button. The message text isn't stored.
 - Release process: releases go feature branch → `main` → `live`. CI tests every pull request, and `live` only accepts `main`. Merging a version bump into `live` publishes a signed APK with a checksum to GitHub Releases after the maintainer approves.
+
+### Changed
+- Database version 3 (an income can count toward another month). Upgrades keep all existing data.
+
+### Fixed
+- Messages the app missed while closed are now picked up when you open and unlock it. Before, the check ran before the fingerprint prompt and was skipped.
+
 
 ## [0.5.0] - 2026-12-03
 
@@ -48,7 +60,8 @@ entries for people using the app, not for developers.
 ### Added
 - First build: SMS import and confirmation, budgets, income, accounts, savings goals, plans, soft/firm/hard limits with app pausing, LKR/USD, dark and light themes.
 
-[Unreleased]: ../../compare/v0.5.0...HEAD
+[Unreleased]: ../../compare/v0.6.0...HEAD
+[0.6.0]: ../../releases/tag/v0.6.0
 [0.5.0]: ../../releases/tag/v0.5.0
 [0.4.0]: ../../releases/tag/v0.4.0
 [0.3.0]: ../../releases/tag/v0.3.0
