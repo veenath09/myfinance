@@ -142,6 +142,7 @@ class MainActivity : FragmentActivity() {
                 prompting = false
                 unlocked.value = true
                 backgroundedAt = 0
+                catchUp()
             }
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 prompting = false
@@ -158,15 +159,18 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!unlocked.value) return
-        // Catch up on anything the SMS receiver missed (e.g. app was force-stopped) and apply due changes.
+        if (unlocked.value) catchUp()
+    }
+
+    /**
+     * Catch up on anything the SMS receiver missed (phone killed the app, permission was off) and apply
+     * due changes. Runs on resume when already unlocked, and right after unlocking: onResume comes
+     * before the fingerprint prompt finishes, so without the second call a cold start never caught up.
+     */
+    private fun catchUp() {
         lifecycleScope.launch {
-            val ledger = app.ledger
-            ledger.housekeeping()
-            val s = ledger.settings.get()
-            if (s.onboarded && s.lastSmsScanAt > 0 && SmsImporter.hasPermission(this@MainActivity)) {
-                SmsImporter.import(this@MainActivity, s.lastSmsScanAt, liveAfter = s.lastSmsScanAt)
-            }
+            app.ledger.housekeeping()
+            SmsImporter.catchUp(this@MainActivity)
         }
     }
 

@@ -94,6 +94,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var rate by remember(s.lkrPerUsd) { mutableStateOf(s.lkrPerUsd.toString()) }
     var senders by remember(s.senders) { mutableStateOf(s.senders.sorted().joinToString(", ")) }
     var partner by remember(s.partnerPhone) { mutableStateOf(s.partnerPhone) }
+    var startDay by remember(s.monthStartDay) { mutableStateOf(s.monthStartDay.toString()) }
     var countdown by remember(s.overrideCountdownMin) { mutableStateOf(s.overrideCountdownMin.toString()) }
     var scanning by remember { mutableStateOf(false) }
     var scanResult by remember { mutableStateOf<String?>(null) }
@@ -114,13 +115,32 @@ fun SettingsScreen(onBack: () -> Unit) {
                 TextButton({ rate.toDoubleOrNull()?.takeIf { it > 0 }?.let { scope.launch { ledger.settings.setRate(it) } } }) { Text("Save rate") }
             }
         }
+        item { SectionLabel("Finance month", Modifier.padding(top = 8.dp)) }
+        item {
+            KCard {
+                val day = startDay.toIntOrNull()?.takeIf { it in 1..lk.myfinance.domain.FinanceMonth.MAX_START_DAY }
+                Text("Start your month on payday, so a salary on the 25th pays for the month ahead.", fontSize = 13.sp, color = e.muted)
+                OutlinedTextField(
+                    startDay, { startDay = it.filter(Char::isDigit).take(2) }, label = { Text("Month starts on day") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), isError = day == null,
+                    supportingText = {
+                        Text(
+                            if (day == null) "Pick a day from 1 to 28"
+                            else lk.myfinance.domain.FinanceMonth.of(java.time.LocalDate.now(), day).let { m ->
+                                if (day == 1) "Calendar months. This month: ${m.format(monthFmt)}"
+                                else "This month: ${m.format(monthFmt)}, ${monthRange(m, day)}"
+                            },
+                        )
+                    },
+                )
+                Text("Budgets, analytics, safe-to-spend and monthly limits follow it. To count one income toward another month, open it and use Counts toward.", fontSize = 12.sp, color = e.muted)
+                TextButton({ day?.let { scope.launch { ledger.settings.setMonthStartDay(it) } } }, enabled = day != null && day != s.monthStartDay) { Text("Save") }
+            }
+        }
         item { SectionLabel("SMS", Modifier.padding(top = 8.dp)) }
         item {
             KCard {
-                Text(
-                    if (SmsImporter.hasPermission(context)) "SMS access is on." else "SMS access is off. Turn it on to track transactions automatically.",
-                    fontSize = 14.sp,
-                )
+                SmsCheck(scanning) { scanning = it; if (!it) scanResult = null }
                 OutlinedTextField(
                     senders, { senders = it }, label = { Text("Bank sender names") }, modifier = Modifier.fillMaxWidth(),
                     supportingText = { Text("Messages from these senders are read. Add your bank's sender ID if it's missing.") },
@@ -259,3 +279,63 @@ fun OnboardingScreen(onDone: () -> Unit) {
 private fun openAppSettings(context: android.content.Context) = context.startActivity(
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
 )
+
+/**
+ * Why didn't a message show up? Shows each permission the SMS capture needs, when the app last saw a
+ * live bank SMS and what it did with it, and a button to pick up anything missed.
+ */
+@Composable
+private fun SmsCheck(busy: Boolean, setBusy: (Boolean) -> Unit) {
+    val ledger = ledger()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val s by ledger.settingsState.collectAsStateWithLifecycle()
+    val e = MaterialTheme.ext
+    var result by remember { mutableStateOf<String?>(null) }
+    // Re-read permissions whenever the screen comes back (e.g. from Android settings).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val resumed by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    val read = remember(resumed) { SmsImporter.hasPermission(context) }
+    val receive = remember(resumed) { SmsImporter.canReceive(context) }
+    val notify = remember(resumed) {
+        Build.VERSION.SDK_INT < 33 || androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    @Composable fun Check(ok: Boolean, label: String, off: String) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Dot(if (ok) MaterialTheme.colorScheme.primary else e.locked)
+        Text(if (ok) label else off, fontSize = 13.sp, color = if (ok) MaterialTheme.colorScheme.onSurface else e.locked)
+    }
+    Text("SMS check", fontWeight = FontWeight.SemiBold)
+    Check(read, "Can read your bank messages", "Can't read messages: SMS permission is off")
+    Check(receive, "Gets new messages as they arrive", "Doesn't get new messages: SMS permission is off")
+    Check(notify, "Can ask you to confirm new spending", "Notifications are off, so new spending won't pop up")
+    Text(
+        if (s.lastLiveSmsAt > 0) "Last bank SMS seen as it arrived: ${s.lastLiveSmsAt.toLocalDateTime().format(dayFmt)}, " +
+            "${s.lastLiveSmsAt.toLocalDateTime().format(timeFmt)}\n${s.lastLiveSmsOutcome}"
+        else "No bank SMS seen as it arrived yet.",
+        fontSize = 12.sp, color = e.muted,
+    )
+    Text(
+        "New messages wait in Review until you confirm them. If a bank SMS arrives and nothing shows here, your phone may be " +
+            "stopping MyFinance in the background: allow it to auto-start and set battery to \"No restrictions\".",
+        fontSize = 12.sp, color = e.muted,
+    )
+    Column {
+        if (!read || !receive || !notify) TextButton({
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }) { Text("Fix in Android settings") }
+        TextButton({
+            setBusy(true)
+            scope.launch {
+                val n = SmsImporter.catchUp(context)
+                result = if (n == 0) "No missed messages." else "Found $n missed ${if (n == 1) "transaction" else "transactions"}. Check Review."
+                setBusy(false)
+            }
+        }, enabled = !busy && read) { Text("Check for missed messages") }
+    }
+    result?.let { Text(it, fontSize = 13.sp, color = e.muted) }
+    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+}

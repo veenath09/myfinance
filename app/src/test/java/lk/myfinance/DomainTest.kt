@@ -3,6 +3,7 @@ package lk.myfinance
 import lk.myfinance.domain.BudgetMath
 import lk.myfinance.domain.Categorizer
 import lk.myfinance.domain.Currency
+import lk.myfinance.domain.FinanceMonth
 import lk.myfinance.domain.GoalState
 import lk.myfinance.domain.LimitRule
 import lk.myfinance.domain.LimitScope
@@ -23,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -122,9 +124,9 @@ class BudgetMathTest {
     private val dec3 = LocalDate.of(2026, 12, 3)
 
     @Test fun pace() {
-        assertEquals(Pace.ON_TRACK, BudgetMath.pace(500, 10_000, dec3))
-        assertEquals(Pace.AHEAD, BudgetMath.pace(3_000, 10_000, dec3))
-        assertEquals(Pace.OVER, BudgetMath.pace(11_000, 10_000, dec3))
+        assertEquals(Pace.ON_TRACK, BudgetMath.pace(500, 10_000, 3, 31))
+        assertEquals(Pace.AHEAD, BudgetMath.pace(3_000, 10_000, 3, 31))
+        assertEquals(Pace.OVER, BudgetMath.pace(11_000, 10_000, 3, 31))
     }
 
     @Test fun safeToSpend() {
@@ -133,6 +135,12 @@ class BudgetMathTest {
         assertEquals(2_000_00L, v)
         val capped = BudgetMath.safeToSpendToday(100_000_00, 13_000_00, 1_000_00, 0, dec3, 1_500_00)
         assertEquals(500_00L, capped)
+    }
+
+    @Test fun safeToSpendFollowsFinanceMonth() {
+        // Month runs 25 Nov – 24 Dec: on 3 Dec, 22 days left including today. (66,000 - 0) / 22 = 3,000.
+        val v = BudgetMath.safeToSpendToday(66_000_00, 0, 0, 0, dec3, null, LocalDate.of(2026, 12, 24))
+        assertEquals(3_000_00L, v)
     }
 
     @Test fun goals() {
@@ -175,5 +183,50 @@ class MatchingTest {
         assertEquals("Groceries", Categorizer.suggest("KEELLS SUPER", TxnType.DEBIT, false))
         assertEquals("Income", Categorizer.suggest("ACME", TxnType.CREDIT, false))
         assertEquals("Other", Categorizer.suggest(null, TxnType.DEBIT, false))
+    }
+}
+
+class FinanceMonthTest {
+    private val dec = YearMonth.of(2026, 12)
+
+    @Test fun startDayOneIsTheCalendarMonth() {
+        assertEquals(LocalDate.of(2026, 12, 1), FinanceMonth.start(dec, 1))
+        assertEquals(LocalDate.of(2026, 12, 31), FinanceMonth.last(dec, 1))
+        assertEquals(dec, FinanceMonth.of(LocalDate.of(2026, 12, 31), 1))
+        assertEquals(31, FinanceMonth.lengthInDays(dec, 1))
+    }
+
+    @Test fun lateStartDayIsNamedAfterTheMonthItEndsIn() {
+        // Payday 25th: "December" = 25 Nov – 24 Dec.
+        assertEquals(LocalDate.of(2026, 11, 25), FinanceMonth.start(dec, 25))
+        assertEquals(LocalDate.of(2026, 12, 24), FinanceMonth.last(dec, 25))
+        assertEquals(dec, FinanceMonth.of(LocalDate.of(2026, 11, 25), 25))
+        assertEquals(YearMonth.of(2026, 11), FinanceMonth.of(LocalDate.of(2026, 11, 24), 25))
+        assertEquals(YearMonth.of(2027, 1), FinanceMonth.of(LocalDate.of(2026, 12, 25), 25))
+        assertEquals(9, FinanceMonth.dayIndex(LocalDate.of(2026, 12, 3), dec, 25))
+        assertEquals(30, FinanceMonth.lengthInDays(dec, 25))
+    }
+
+    @Test fun earlyStartDayIsNamedAfterTheMonthItStartsIn() {
+        assertEquals(LocalDate.of(2026, 12, 10), FinanceMonth.start(dec, 10))
+        assertEquals(LocalDate.of(2027, 1, 9), FinanceMonth.last(dec, 10))
+        assertEquals(YearMonth.of(2026, 11), FinanceMonth.of(LocalDate.of(2026, 12, 9), 10))
+    }
+
+    @Test fun yearBoundaryAndKeys() {
+        assertEquals(YearMonth.of(2027, 1), FinanceMonth.of(LocalDate.of(2026, 12, 28), 28))
+        assertEquals(LocalDate.of(2026, 12, 28), FinanceMonth.start(YearMonth.of(2027, 1), 28))
+        assertEquals(202612, FinanceMonth.key(dec))
+        assertEquals(dec, FinanceMonth.fromKey(202612))
+        assertEquals(28, FinanceMonth.clampDay(31))
+    }
+
+    @Test fun monthlyLimitUsesFinanceMonth() {
+        val now = ZonedDateTime.of(2026, 12, 3, 12, 0, 0, 0, ZoneId.of("Asia/Colombo"))
+        val (start, end) = LimitsEngine.periodBounds(Period.MONTH, now, 25)
+        assertEquals(LocalDate.of(2026, 11, 25), start.toLocalDate())
+        assertEquals(LocalDate.of(2026, 12, 25), end.toLocalDate())
+        val (cs, _) = LimitsEngine.periodBounds(Period.MONTH, now)
+        assertEquals(LocalDate.of(2026, 12, 1), cs.toLocalDate())
     }
 }

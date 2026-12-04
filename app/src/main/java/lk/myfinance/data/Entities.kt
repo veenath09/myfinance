@@ -72,6 +72,8 @@ data class Txn(
     val incomeSourceId: Long? = null,
     val transferPairId: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Finance month (yyyyMM) this income was moved to; null = the month its date falls in. */
+    val financeMonth: Int? = null,
 )
 
 /** Messages from bank senders that could not be parsed: the user can tag or dismiss them. */

@@ -269,7 +269,9 @@ fun EditTxnDialog(t: Txn, onDismiss: () -> Unit) {
     var category by remember { mutableStateOf(cats.firstOrNull { it.id == t.categoryId }) }
     var account by remember { mutableStateOf(accounts.firstOrNull { it.id == t.accountId }) }
     var rememberRule by remember { mutableStateOf(false) }
+    var countsToward by remember { mutableStateOf(ledger.financeMonthOf(t)) }
     val minor = parseMoney(amount)
+    val natural = lk.myfinance.domain.FinanceMonth.of(ledger.dateOf(t), ledger.monthStartDay)
 
     FormDialog(
         title = "Edit transaction",
@@ -283,6 +285,7 @@ fun EditTxnDialog(t: Txn, onDismiss: () -> Unit) {
                         amountMinor = minor!!, merchant = merchant.trim().takeIf { it.isNotEmpty() },
                         note = note.trim().takeIf { it.isNotEmpty() }, categoryId = category?.id, accountId = account?.id,
                         accountLast4 = account?.last4 ?: t.accountLast4,
+                        financeMonth = countsToward.takeIf { it != natural }?.let(lk.myfinance.domain.FinanceMonth::key),
                     ),
                 )
                 if (rememberRule) ledger.confirm(t.id, category?.id, rememberMerchant = true)
@@ -295,10 +298,50 @@ fun EditTxnDialog(t: Txn, onDismiss: () -> Unit) {
         Dropdown("Category", cats, category, { it.name }, { category = it })
         Dropdown("Account", listOf<lk.myfinance.data.Account?>(null) + accounts, account, { it?.let { a -> "${a.institution} ${a.name}" } ?: "None" }, { account = it })
         OutlinedTextField(note, { note = it }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
+        if (t.type == TxnType.CREDIT) CountsTowardPicker(natural, countsToward) { countsToward = it }
         if (t.merchantKey != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { rememberRule = !rememberRule }) {
             Checkbox(rememberRule, { rememberRule = it })
             Text("Always file this merchant here", fontSize = 13.sp)
         }
         t.smsBody?.let { Text(it, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.ext.muted) }
+    }
+}
+
+/**
+ * Which finance month money in counts toward: the month before, its own month, or the month after.
+ * Used for a salary that lands a few days early or late.
+ */
+@Composable
+fun CountsTowardPicker(natural: java.time.YearMonth, selected: java.time.YearMonth, onSelect: (java.time.YearMonth) -> Unit) {
+    val ledger = ledger()
+    val options = listOf(natural.minusMonths(1), natural, natural.plusMonths(1))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Counts toward", fontSize = 13.sp, color = MaterialTheme.ext.muted)
+        ChoiceChips(options.map { it.format(shortMonthFmt) }, options.indexOf(selected).coerceAtLeast(0), { onSelect(options[it]) })
+        val range = if (ledger.monthStartDay != 1) " (${monthRange(selected, ledger.monthStartDay)})" else ""
+        Text(
+            (if (selected == natural) "Its own month: " else "Moved to ") + selected.format(monthFmt) + range,
+            fontSize = 12.sp, color = MaterialTheme.ext.muted,
+        )
+    }
+}
+
+/** Move one income to another finance month. Nothing else changes. */
+@Composable
+fun MoveIncomeDialog(t: Txn, onDismiss: () -> Unit) {
+    val ledger = ledger()
+    val scope = rememberCoroutineScope()
+    val natural = lk.myfinance.domain.FinanceMonth.of(ledger.dateOf(t), ledger.monthStartDay)
+    var selected by remember { mutableStateOf(ledger.financeMonthOf(t)) }
+    FormDialog(
+        title = "Move income",
+        onDismiss = onDismiss,
+        onSave = { scope.launch { ledger.setFinanceMonth(t.id, selected) }; onDismiss() },
+    ) {
+        Text(
+            "${t.merchant?.let(lk.myfinance.data.Insights::pretty) ?: "Money in"} · ${ledger.fmt(ledger.toLkr(t.amountMinor, t.currency))} · ${ledger.dateOf(t).format(shortDate)}",
+            fontWeight = FontWeight.SemiBold,
+        )
+        CountsTowardPicker(natural, selected) { selected = it }
     }
 }

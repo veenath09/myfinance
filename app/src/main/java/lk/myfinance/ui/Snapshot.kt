@@ -13,6 +13,7 @@ import lk.myfinance.data.Settings
 import lk.myfinance.data.SpendLimit
 import lk.myfinance.data.Txn
 import lk.myfinance.domain.BudgetMath
+import lk.myfinance.domain.FinanceMonth
 import lk.myfinance.domain.LimitScope
 import lk.myfinance.domain.LimitStatus
 import lk.myfinance.domain.LimitsEngine
@@ -47,15 +48,17 @@ data class MonthSnapshot(
 )
 
 @Composable
-fun rememberSnapshot(month: YearMonth = YearMonth.now()): MonthSnapshot {
+fun rememberSnapshot(requested: YearMonth? = null): MonthSnapshot {
     val ledger = ledger()
+    val settings by ledger.settingsState.collectAsStateWithLifecycle()
+    // No month asked for: the finance month today is in.
+    val month = requested ?: FinanceMonth.of(LocalDate.now(ledger.zone), settings.monthStartDay)
     val monthFlow = remember(month) { ledger.txnsInMonth(month) }
-    val recentFlow = remember { ledger.recentTxns() }
+    val recentFlow = remember(settings.monthStartDay) { ledger.recentTxns() }
     val budgetFlow = remember(month) { ledger.budgetFor(month) }
     val txns by monthFlow.collectAsStateWithLifecycle(emptyList())
     val recent by recentFlow.collectAsStateWithLifecycle(emptyList())
     val lines by budgetFlow.collectAsStateWithLifecycle(emptyList())
-    val settings by ledger.settingsState.collectAsStateWithLifecycle()
     val categories by ledger.categories.collectAsStateWithLifecycle()
     val plans by ledger.plans.collectAsStateWithLifecycle()
     val income by ledger.income.collectAsStateWithLifecycle()
@@ -83,7 +86,8 @@ fun rememberSnapshot(month: YearMonth = YearMonth.now()): MonthSnapshot {
             else -> null
         }
 
-        val endOfMonth = month.atEndOfMonth()
+        val sd = settings.monthStartDay
+        val endOfMonth = FinanceMonth.last(month, sd)
         val upcoming = plans.filter {
             val d = LocalDate.ofEpochDay(it.dueDay)
             !d.isBefore(today) && !d.isAfter(endOfMonth)
@@ -91,14 +95,14 @@ fun rememberSnapshot(month: YearMonth = YearMonth.now()): MonthSnapshot {
         val upcomingPlans = upcoming.sumOf { it.amountMinor }
 
         val items = ledger.spendItems(recent, cats, settings)
-        val statuses = limits.filter { it.active }.map { LimitsEngine.status(it.toRule(), items, now) }
+        val statuses = limits.filter { it.active }.map { LimitsEngine.status(it.toRule(), items, now, sd) }
         val daily = statuses.firstOrNull { it.rule.scope == LimitScope.TOTAL && it.rule.period == Period.DAY && it.rule.capMinor != null && it.rule.windowStartMin == null }
 
-        val isCurrent = month == YearMonth.from(today)
+        val isCurrent = month == FinanceMonth.of(today, sd)
         val safe = when {
             !isCurrent -> null
             spendable != null -> BudgetMath.safeToSpendToday(
-                spendable, spentMonth - spentToday, spentToday, upcomingPlans, today, daily?.effectiveCapMinor,
+                spendable, spentMonth - spentToday, spentToday, upcomingPlans, today, daily?.effectiveCapMinor, endOfMonth,
             )
             daily != null -> daily.remainingMinor
             else -> null

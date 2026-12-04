@@ -164,7 +164,7 @@ fun PlansScreen(onBack: (() -> Unit)? = null) {
     var adding by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { ledger.rollOverduePlans() }
     val today = LocalDate.now()
-    val endOfMonth = YearMonth.now().atEndOfMonth()
+    val endOfMonth = ledger.monthLast(ledger.currentMonth())
     val shown = when (tab) {
         1 -> plans.filter { it.kind == PlanKind.BILL }
         2 -> plans.filter { it.kind != PlanKind.BILL }

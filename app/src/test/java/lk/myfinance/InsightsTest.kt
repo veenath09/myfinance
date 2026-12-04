@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import lk.myfinance.data.AppDatabase
 import lk.myfinance.data.Insights
 import lk.myfinance.data.MIGRATION_1_2
+import lk.myfinance.data.MIGRATION_2_3
 import lk.myfinance.data.MerchantGroup
 import lk.myfinance.data.Txn
 import lk.myfinance.data.TxnSource
@@ -14,6 +15,7 @@ import lk.myfinance.data.TxnStatus
 import lk.myfinance.domain.Currency
 import lk.myfinance.domain.TxnType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,11 +83,28 @@ class MigrationTest {
         helper.runMigrationsAndValidate("mig.db", 2, true, MIGRATION_1_2).close()
 
         val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
-        val db = Room.databaseBuilder(ctx, AppDatabase::class.java, "mig.db").addMigrations(MIGRATION_1_2).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(ctx, AppDatabase::class.java, "mig.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).allowMainThreadQueries().build()
         kotlinx.coroutines.runBlocking {
             assertEquals(71_240L, db.txns().get(1)!!.amountMinor)
             assertEquals("Sampath", db.accounts().get(1)!!.name)
             db.groups().upsert(MerchantGroup(name = "Ride apps", members = "PICKME"))
+        }
+        db.close()
+    }
+
+    @Test fun v2ToV3KeepsTransactionsInTheirOwnMonth() {
+        helper.createDatabase("mig3.db", 2).apply {
+            execSQL("INSERT INTO Txn (id, type, amountMinor, currency, accountId, accountLast4, merchant, merchantKey, occurredAt, status, source, createdAt) VALUES (1, 'CREDIT', 15000000, 'LKR', NULL, '4321', 'NAME', 'NAME', 1000, 'CONFIRMED', 'SMS', 1000)")
+            close()
+        }
+        helper.runMigrationsAndValidate("mig3.db", 3, true, MIGRATION_2_3).close()
+
+        val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val db = Room.databaseBuilder(ctx, AppDatabase::class.java, "mig3.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).allowMainThreadQueries().build()
+        kotlinx.coroutines.runBlocking {
+            val t = db.txns().get(1)!!
+            assertEquals(15_000_000L, t.amountMinor)
+            assertNull(t.financeMonth)
         }
         db.close()
     }

@@ -69,6 +69,8 @@ stop you, and shows exactly where your money goes. All of it private and on your
 
 **Budget, income, accounts, savings and plans**
 - Monthly budget per category (fixed, flexible, savings), copied forward each month. Income sources are matched to incoming SMS.
+- **Finance months:** start your month on payday (Settings → Finance month, day 1–28). With the 25th, "December" runs 25 Nov – 24 Dec, and budgets, safe-to-spend, monthly limits, plans and analytics follow it.
+- **Move an income** to the month before or after (Budget → Received → Move, or Counts toward when editing). Only incomes you move change.
 - Accounts: banks, cards (limit, due day, usage), cash wallets and USD accounts, with net worth.
 - Savings goals with "on track / behind" and how much per month to finish on time.
 - Plans: upcoming bills and big purchases, with reminders. Money set aside for them is held back from safe-to-spend.
@@ -196,14 +198,14 @@ echo "sdk.dir=/path/to/Android/sdk" > local.properties   # or set ANDROID_HOME
 ./gradlew testDebugUnitTest
 ```
 
-64 JVM tests, no device needed:
+78 JVM tests, no device needed:
 
 | Suite | Covers |
 |---|---|
 | `SmsParserTest` | Bank formats, OTP/footer handling, merchants, amounts, accounts |
-| `DomainTest` | Money formatting, limits engine (windows, rollover, strengths), budget maths, matching |
-| `LedgerTest` (Robolectric) | Full ingest flow: pending/confirmed, duplicates, transfers, limits, balances, re-scan |
-| `InsightsTest` / `MigrationTest` | Place and group totals; database upgrade v1 → v2 keeps data |
+| `DomainTest` | Money formatting, limits engine (windows, rollover, strengths), budget maths, finance months, matching |
+| `LedgerTest` (Robolectric) | Full ingest flow: pending/confirmed, duplicates, transfers, limits, balances, re-scan, moving income between months |
+| `InsightsTest` / `MigrationTest` | Place and group totals; database upgrades v1 → v2 → v3 keep data |
 | `ScreenshotTest` (Robolectric) | Renders every main screen with sample data to `app/build/screenshots/` |
 
 Not yet covered: running on a real device or emulator (no instrumented tests yet).

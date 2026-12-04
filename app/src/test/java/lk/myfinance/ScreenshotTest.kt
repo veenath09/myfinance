@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import lk.myfinance.data.Account
 import lk.myfinance.data.AccountType
@@ -55,9 +56,12 @@ import java.time.ZoneId
 class ScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun seed(): TestApp = runBlocking {
+    private fun seed(startDay: Int = 1): TestApp = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<TestApp>()
         val l = ctx.ledger
+        // Settings can outlive a test, so set the month start before anything depends on it.
+        l.settings.setMonthStartDay(startDay)
+        l.settingsState.first { it.monthStartDay == startDay }
         l.seedIfNeeded()
         if (l.db.accounts().getAll().isNotEmpty()) return@runBlocking ctx
         l.settings.setOnboarded()
@@ -113,6 +117,10 @@ class ScreenshotTest {
             val (place, cat) = places[d % places.size]
             l.addManual(TxnType.DEBIT, (250_000 + (d * 5309) % 400_000).toLong(), Currency.LKR, cb, place, c(cat), null, today.withDayOfMonth(d).atTime(13, 0).atZone(zone).toInstant().toEpochMilli())
         }
+        // A freelance payment that arrived at the end of last month, counted toward this month.
+        val early = l.addManual(TxnType.CREDIT, 2_500_000, Currency.LKR, cb, "CLIENT CO", c("Income"), null,
+            today.withDayOfMonth(1).minusDays(2).atTime(16, 0).atZone(zone).toInstant().toEpochMilli())
+        l.setFinanceMonth(early, m)
         l.saveGroup(lk.myfinance.data.MerchantGroup(name = "Ride apps", members = "PICKME|UBER"))
         l.saveGroup(lk.myfinance.data.MerchantGroup(name = "Food delivery", members = "PICKME FOOD|UBER EATS"))
         l.addManual(TxnType.DEBIT, 120_000, Currency.LKR, cb, "UBER", c("Transport"), null, at(2, 9))
@@ -123,9 +131,9 @@ class ScreenshotTest {
         ctx
     }
 
-    private fun shoot(name: String, theme: ThemeMode = ThemeMode.DARK, content: @Composable () -> Unit) {
+    private fun shoot(name: String, theme: ThemeMode = ThemeMode.DARK, startDay: Int = 1, content: @Composable () -> Unit) {
         WorkManagerTestInitHelper.initializeTestWorkManager(ApplicationProvider.getApplicationContext())
-        val app = seed()
+        val app = seed(startDay)
         compose.waitUntil(10_000) { app.ledger.accounts.value.size >= 5 && app.ledger.plans.value.isNotEmpty() && app.ledger.limits.value.size >= 4 }
         compose.setContent {
             AppTheme(theme) { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() } }
@@ -150,6 +158,16 @@ class ScreenshotTest {
     @Test fun analytics() = shoot("9-analytics") { lk.myfinance.ui.AnalyticsScreen {} }
     @Config(qualifiers = "w390dp-h3400dp-xhdpi")
     @Test fun analyticsLight() = shoot("9b-analytics-light", ThemeMode.LIGHT) { lk.myfinance.ui.AnalyticsScreen {} }
+    @Config(qualifiers = "w390dp-h1900dp-xhdpi")
+    @Test fun budgetFull() = shoot("3c-budget-full") { BudgetScreen {} }
+    @Config(qualifiers = "w390dp-h1900dp-xhdpi")
+    @Test fun budgetFullLight() = shoot("3d-budget-full-light", ThemeMode.LIGHT) { BudgetScreen {} }
+    @Config(qualifiers = "w390dp-h1900dp-xhdpi")
+    @Test fun budgetPayday() = shoot("3e-budget-payday-25", startDay = 25) { BudgetScreen {} }
+    @Config(qualifiers = "w390dp-h1400dp-xhdpi")
+    @Test fun settings() = shoot("10-settings", startDay = 25) { lk.myfinance.ui.SettingsScreen {} }
+    @Config(qualifiers = "w390dp-h3400dp-xhdpi")
+    @Test fun analyticsPayday() = shoot("9c-analytics-payday-25", startDay = 25) { lk.myfinance.ui.AnalyticsScreen {} }
     @Test fun spending() = shoot("8-spending") { lk.myfinance.ui.SpendingScreen {} }
 }
 

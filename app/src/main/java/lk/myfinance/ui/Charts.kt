@@ -106,6 +106,8 @@ fun PaceChart(
     lastMonth: List<Long>,
     budget: Long?,
     daysInMonth: Int,
+    /** First day of the (finance) month; axis labels show real dates. */
+    firstDay: java.time.LocalDate? = null,
     summary: String,
     modifier: Modifier = Modifier,
     height: Dp = 180.dp,
@@ -154,9 +156,10 @@ fun PaceChart(
         endLabel(lastMonth, "Last month", grey, style)
         endLabel(thisMonth, "This month", accent, strong)
 
-        xLabel(tm, "1", x(0), p, style)
-        xLabel(tm, "15", x(14.coerceAtMost(days - 1)), p, style)
-        xLabel(tm, "$days", x(days - 1), p, style)
+        fun dayLabel(i: Int) = firstDay?.plusDays(i.toLong())?.let { if (it.dayOfMonth == 1 || i == 0) it.format(axisDate) else "${it.dayOfMonth}" } ?: "${i + 1}"
+        xLabel(tm, dayLabel(0), x(0), p, style)
+        xLabel(tm, dayLabel(14.coerceAtMost(days - 1)), x(14.coerceAtMost(days - 1)), p, style)
+        xLabel(tm, dayLabel(days - 1), x(days - 1), p, style)
     }
 }
 
@@ -274,3 +277,5 @@ private fun LegendKey(color: Color, label: String) {
         Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
     }
 }
+
+private val axisDate = java.time.format.DateTimeFormatter.ofPattern("d MMM")

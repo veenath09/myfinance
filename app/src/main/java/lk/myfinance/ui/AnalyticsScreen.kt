@@ -33,6 +33,7 @@ import lk.myfinance.data.BudgetKind
 import lk.myfinance.data.DayTotals
 import lk.myfinance.data.MonthTotals
 import lk.myfinance.data.Txn
+import lk.myfinance.domain.FinanceMonth
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -52,14 +53,17 @@ fun AnalyticsScreen(nav: (String) -> Unit) {
     val e = MaterialTheme.ext
     val zone = remember { ZoneId.systemDefault() }
     val today = LocalDate.now()
-    val thisMonth = YearMonth.now()
-    var month by rememberSaveable { mutableStateOf(thisMonth) }
+    val settings by ledger.settingsState.collectAsStateWithLifecycle()
+    val sd = settings.monthStartDay
+    val thisMonth = FinanceMonth.of(today, sd)
+    var month by rememberSaveable(sd) { mutableStateOf(thisMonth) }
     var pickedDay by rememberSaveable(month) { mutableStateOf<Int?>(null) }
 
-    // Load the 12 months ending at the chosen month (also covers "last month" for comparisons).
+    // Load the 12 months ending at the chosen month (also covers "last month" for comparisons),
+    // plus a month either side for incomes moved between months.
     val first = month.minusMonths(11)
-    val from = first.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-    val to = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val from = FinanceMonth.start(first.minusMonths(1), sd).atStartOfDay(zone).toInstant().toEpochMilli()
+    val to = FinanceMonth.endExclusive(month.plusMonths(1), sd).atStartOfDay(zone).toInstant().toEpochMilli()
     val txns by remember(from, to) { ledger.db.txns().observeBetween(from, to) }.collectAsStateWithLifecycle(emptyList())
     val cats by ledger.categories.collectAsStateWithLifecycle()
     val byId = cats.associateBy { it.id }
@@ -69,12 +73,18 @@ fun AnalyticsScreen(nav: (String) -> Unit) {
     val isIncome: (Txn) -> Boolean = { ledger.isIncome(it, byId) }
     val toLkr: (Txn) -> Long = { ledger.toLkr(it.amountMinor, it.currency) }
 
-    val months = Analytics.monthly(txns, first, month, isSpend, isIncome, toLkr, zone)
-    val days = Analytics.daily(txns, month.atDay(1), month.plusMonths(1).atDay(1), isSpend, isIncome, toLkr, zone)
+    val monthOf: (Txn) -> YearMonth = { ledger.financeMonthOf(it, sd) }
+    // A moved income is shown on its finance month's first (or last) day.
+    fun daysOf(m: YearMonth) = Analytics.daily(
+        txns.filter { monthOf(it) == m }, FinanceMonth.start(m, sd), FinanceMonth.endExclusive(m, sd), isSpend, isIncome, toLkr, zone,
+    ) { t -> ledger.dateOf(t).coerceIn(FinanceMonth.start(m, sd), FinanceMonth.last(m, sd)) }
+    val months = Analytics.monthly(txns, first, month, isSpend, isIncome, toLkr, zone, monthOf)
+    val days = daysOf(month)
     val prev = month.minusMonths(1)
-    val prevDays = Analytics.daily(txns, prev.atDay(1), month.atDay(1), isSpend, isIncome, toLkr, zone)
+    val prevDays = daysOf(prev)
     val isCurrent = month == thisMonth
-    val upTo = if (isCurrent) today.dayOfMonth else month.lengthOfMonth()
+    val daysInMonth = FinanceMonth.lengthInDays(month, sd)
+    val upTo = if (isCurrent) FinanceMonth.dayIndex(today, month, sd) else daysInMonth
     val cur = months.last()
     val dailyLimit = snap.daily?.rule?.capMinor?.takeIf { it > 0 }
     val budget = snap.lines.filter { it.kind != BudgetKind.SAVINGS }.sumOf { it.assignedMinor }.takeIf { it > 0 }
@@ -83,15 +93,18 @@ fun AnalyticsScreen(nav: (String) -> Unit) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ month = month.minusMonths(1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Previous month") }
-                Text(month.format(monthLong), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(month.format(monthLong), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    if (sd != 1) Text(monthRange(month, sd), fontSize = 12.sp, color = e.muted)
+                }
                 IconButton({ month = month.plusMonths(1) }, enabled = !isCurrent) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Next month") }
             }
         }
 
         // ---- Today ----
         if (isCurrent) item {
-            val t = days[today.dayOfMonth - 1]
-            val before = days.take(today.dayOfMonth - 1)
+            val t = days[upTo - 1]
+            val before = days.take(upTo - 1)
             val usual = if (before.isNotEmpty()) before.sumOf { it.spent } / before.size else null
             val yesterday = before.lastOrNull()
             KCard {
@@ -142,7 +155,7 @@ fun AnalyticsScreen(nav: (String) -> Unit) {
                         when {
                             change == null -> ""
                             change == 0 -> " · same as ${prev.format(monthOnly)}"
-                            isCurrent -> " · ${kotlin.math.abs(change)}% ${if (change > 0) "more" else "less"} than by ${upTo} ${prev.format(DateTimeFormatter.ofPattern("MMM"))}"
+                            isCurrent -> " · ${kotlin.math.abs(change)}% ${if (change > 0) "more" else "less"} than by ${prevDays.getOrNull(upTo - 1)?.date?.format(dayShort) ?: prev.format(DateTimeFormatter.ofPattern("MMM"))}"
                             else -> " · ${kotlin.math.abs(change)}% ${if (change > 0) "more" else "less"} than ${prev.format(monthOnly)}"
                         },
                     fontSize = 13.sp, color = e.muted, modifier = Modifier.padding(top = 8.dp),
@@ -167,7 +180,7 @@ fun AnalyticsScreen(nav: (String) -> Unit) {
                     fontSize = 13.sp, color = e.muted,
                 )
                 PaceChart(
-                    thisMonth = now, lastMonth = last, budget = budget, daysInMonth = month.lengthOfMonth(),
+                    thisMonth = now, lastMonth = last, budget = budget, daysInMonth = daysInMonth, firstDay = FinanceMonth.start(month, sd),
                     summary = "Spending so far ${ledger.whole(nowTotal)}, ${prev.format(monthOnly)} by the same day ${ledger.whole(lastSame)}" +
                         (budget?.let { ", budget ${ledger.whole(it)}" } ?: ""),
                     modifier = Modifier.padding(top = 12.dp),
@@ -250,8 +263,8 @@ fun AnalyticsScreen(nav: (String) -> Unit) {
 
         // ---- Categories this month vs last ----
         item {
-            val now = txns.filter { isSpend(it) && YearMonth.from(java.time.Instant.ofEpochMilli(it.occurredAt).atZone(zone)) == month }
-            val before = txns.filter { isSpend(it) && YearMonth.from(java.time.Instant.ofEpochMilli(it.occurredAt).atZone(zone)) == prev }
+            val now = txns.filter { isSpend(it) && monthOf(it) == month }
+            val before = txns.filter { isSpend(it) && monthOf(it) == prev }
             fun totals(list: List<Txn>) = list.groupBy { it.categoryId?.let { id -> byId[id]?.name } ?: "Uncategorised" }.mapValues { (_, l) -> l.sumOf(toLkr) }
             val a = totals(now).entries.sortedByDescending { it.value }
             val b = totals(before)
